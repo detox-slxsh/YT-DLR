@@ -1,0 +1,4 @@
+# Pinned to a vetted, recent release. yt-dlp ships frequent security and
+# extractor fixes; running an old/unpinned version exposes users to known
+# vulnerabilities. Bump deliberately after reviewing the changelog.
+yt-dlp==2026.7.4
