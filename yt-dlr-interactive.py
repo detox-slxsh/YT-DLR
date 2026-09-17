@@ -25,9 +25,7 @@ class FullHelpArgumentParser(argparse.ArgumentParser):
     help (all options + examples) instead of just the short usage line."""
 
     def error(self, message):
-        self.print_help(sys.stderr)
-        sys.stderr.write(f"\n{self.prog}: error: {message}\n")
-        sys.exit(2)
+        print_help_and_exit(self, message)
 
 
 DEFAULT_OUTPUT = "%(playlist_index)s - %(title)s.%(ext)s"
@@ -48,6 +46,44 @@ AUDIO_PRESETS = {
     "medium": { "label": "Medium audio (Opus ~70kbps or AAC 128kbps)" },
     "low":    { "label": "Low audio (Opus ~50kbps or AAC 48kbps)" },
 }
+
+
+def print_help_and_exit(parser, message):
+    parser.print_help(sys.stderr)
+    sys.stderr.write(f"\n{parser.prog}: error: {message}\n")
+    sys.exit(2)
+
+
+def print_header(title, indent=True, trailing_blank=False):
+    print("\n" + "=" * 50)
+    print(f"  {title}" if indent else title)
+    print("=" * 50 + ("\n" if trailing_blank else ""))
+
+
+def prompt_yes_no(question):
+    return input(question).strip().lower() in ("y", "yes")
+
+
+def select_from_presets(title, presets, prompt, default_key):
+    print_header(title)
+    keys = list(presets.keys())
+    for i, k in enumerate(keys, 1):
+        print(f"  {i}. {presets[k]['label']}")
+    default_idx = keys.index(default_key) + 1
+    while True:
+        try:
+            choice = input(prompt).strip()
+            if not choice:
+                choice = str(default_idx)
+            idx = int(choice) - 1
+            if 0 <= idx < len(keys):
+                selected = keys[idx]
+                break
+            print(f"Invalid choice. Please enter 1-{len(keys)}.")
+        except ValueError:
+            print("Please enter a number.")
+    print(f"\n\u2713 Selected: {presets[selected]['label']}")
+    return selected
 
 
 def parse_timestamp(t):
@@ -109,45 +145,12 @@ def build_smart_format(video_quality, audio_quality):
 
 
 def interactive_quality_select():
-    print("\n" + "=" * 50)
-    print("  VIDEO QUALITY SELECTION")
-    print("=" * 50)
-    qualities = list(QUALITY_PRESETS.keys())
-    for i, q in enumerate(qualities, 1):
-        print(f"  {i}. {QUALITY_PRESETS[q]['label']}")
-    while True:
-        try:
-            choice = input("\nSelect video quality [1-6] (default: 2 for 720p): ").strip()
-            if not choice:
-                choice = "2"
-            idx = int(choice) - 1
-            if 0 <= idx < len(qualities):
-                video_quality = qualities[idx]
-                break
-            print("Invalid choice. Please enter 1-6.")
-        except ValueError:
-            print("Please enter a number.")
-    print(f"\n✓ Selected: {QUALITY_PRESETS[video_quality]['label']}")
-
-    print("\n" + "=" * 50)
-    print("  AUDIO QUALITY SELECTION")
-    print("=" * 50)
-    audio_qualities = list(AUDIO_PRESETS.keys())
-    for i, aq in enumerate(audio_qualities, 1):
-        print(f"  {i}. {AUDIO_PRESETS[aq]['label']}")
-    while True:
-        try:
-            choice = input("\nSelect audio quality [1-3] (default: 1 for Best): ").strip()
-            if not choice:
-                choice = "1"
-            idx = int(choice) - 1
-            if 0 <= idx < len(audio_qualities):
-                audio_quality = audio_qualities[idx]
-                break
-            print("Invalid choice. Please enter 1-3.")
-        except ValueError:
-            print("Please enter a number.")
-    print(f"\n✓ Selected: {AUDIO_PRESETS[audio_quality]['label']}")
+    video_quality = select_from_presets(
+        "VIDEO QUALITY SELECTION", QUALITY_PRESETS,
+        "\nSelect video quality [1-6] (default: 2 for 720p): ", "720p")
+    audio_quality = select_from_presets(
+        "AUDIO QUALITY SELECTION", AUDIO_PRESETS,
+        "\nSelect audio quality [1-3] (default: 1 for Best): ", "best")
 
     fmt = build_smart_format(video_quality, audio_quality)
     print(f"\n📋 Format selector: {fmt}")
@@ -199,9 +202,7 @@ def list_formats(url):
 
 
 def interactive_playlist_range():
-    print("\n" + "=" * 50)
-    print("  PLAYLIST RANGE SELECTION")
-    print("=" * 50)
+    print_header("PLAYLIST RANGE SELECTION")
     start = input("Start index (1-based, press Enter for 1): ").strip()
     end = input("End index (inclusive, press Enter for last): ").strip()
     start_idx = int(start) if start.isdigit() else None
@@ -537,8 +538,7 @@ def main():
     # Interactive playlist range
     if is_playlist and not args.single and not args.yes:
         print("\n📁 Playlist detected!")
-        use_range = input("Do you want to download a specific range? [y/N]: ").strip().lower()
-        if use_range in ('y', 'yes'):
+        if prompt_yes_no("Do you want to download a specific range? [y/N]: "):
             args.start_index, args.end_index = interactive_playlist_range()
         else:
             print("Downloading entire playlist.")
@@ -547,11 +547,8 @@ def main():
 
     # Interactive segment selection for single videos
     if not is_playlist and not args.yes and not args.download_sections:
-        print("\n" + "=" * 50)
-        print("  VIDEO SEGMENT SELECTION")
-        print("=" * 50)
-        segment = input("Download only a part of this video? [y/N]: ").strip().lower()
-        if segment in ('y', 'yes'):
+        print_header("VIDEO SEGMENT SELECTION")
+        if prompt_yes_no("Download only a part of this video? [y/N]: "):
             while True:
                 spec = input("Enter time range as START-END (seconds or HH:MM:SS), e.g. 30-90 or 00:00:30-00:01:30: ").strip()
                 try:
@@ -563,8 +560,7 @@ def main():
             print("\n  NOTE: Fast cuts (default) may show a few seconds of audio-only")
             print("  before video appears, because video must start on a keyframe.")
             print("  Choose 'y' below for frame-exact cuts (slower but perfect sync).")
-            precise = input("Force precise (frame-exact) cuts? (slower, downloads full video) [y/N]: ").strip().lower()
-            if precise in ('y', 'yes'):
+            if prompt_yes_no("Force precise (frame-exact) cuts? (slower, downloads full video) [y/N]: "):
                 args.precise_cuts = True
 
     try:
@@ -575,14 +571,9 @@ def main():
         postprocessor_hook = PostprocessorHook()
         ydl_opts = build_options(args, progress_hook, postprocessor_hook)
     except ValueError as exc:
-        parser = build_parser()
-        parser.print_help(sys.stderr)
-        sys.stderr.write(f"\n{parser.prog}: error: {exc}\n")
-        sys.exit(2)
+        print_help_and_exit(build_parser(), exc)
 
-    print("\n" + "=" * 50)
-    print("Starting download...")
-    print("=" * 50 + "\n")
+    print_header("Starting download...", indent=False, trailing_blank=True)
 
     try:
         with YoutubeDL(ydl_opts) as ydl:
