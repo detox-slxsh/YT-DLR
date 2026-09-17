@@ -16,6 +16,7 @@ import os
 import sys
 import re
 import math
+import traceback
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import download_range_func
 
@@ -51,8 +52,18 @@ AUDIO_PRESETS = {
 
 
 def parse_timestamp(t):
-    parts = t.strip().split(":")
-    parts = [float(p) for p in parts]
+    raw = t.strip()
+    parts = raw.split(":")
+    if len(parts) > 3:
+        raise ValueError(
+            f"'{raw}' has too many ':'-separated fields; use SS, MM:SS or HH:MM:SS"
+        )
+    try:
+        parts = [float(p) for p in parts]
+    except ValueError:
+        raise ValueError(f"'{raw}' is not a valid timestamp; use SS, MM:SS or HH:MM:SS")
+    if any(p < 0 for p in parts):
+        raise ValueError(f"'{raw}' contains a negative value; timestamps must be >= 0")
     while len(parts) < 3:
         parts.insert(0, 0)
     h, m, s = parts
@@ -65,6 +76,10 @@ def parse_section_range(spec):
     start_str, end_str = spec.split("-", 1)
     start = parse_timestamp(start_str) if start_str.strip() else 0
     end = parse_timestamp(end_str) if end_str.strip() else None
+    if end is not None and end <= start:
+        raise ValueError(
+            f"section end ({end_str.strip()}) must be greater than start ({start_str.strip() or '0'})"
+        )
     return start, end
 
 
@@ -155,8 +170,15 @@ def interactive_quality_select():
 
 
 def list_formats(url):
-    with YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True}) as ydl:
-        info = ydl.extract_info(url, download=False)
+    try:
+        with YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True}) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as exc:
+        print(f"❌ Could not fetch formats for {url}: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if not info:
+        print(f"❌ No information could be extracted for {url}", file=sys.stderr)
+        sys.exit(1)
     if "entries" in info:
         entries = [e for e in info["entries"] if e]
         if not entries:
@@ -204,8 +226,17 @@ def interactive_playlist_range():
     print("=" * 50)
     start = input("Start index (1-based, press Enter for 1): ").strip()
     end = input("End index (inclusive, press Enter for last): ").strip()
-    start_idx = int(start) if start.isdigit() else None
-    end_idx = int(end) if end.isdigit() else None
+
+    def parse_index(value, label, default_desc):
+        if not value:
+            return None
+        if not value.isdigit() or int(value) < 1:
+            print(f"Warning: invalid {label} index '{value}', using {default_desc} instead.")
+            return None
+        return int(value)
+
+    start_idx = parse_index(start, "start", "1")
+    end_idx = parse_index(end, "end", "the last item")
     if start_idx is not None and end_idx is not None and start_idx > end_idx:
         print("Warning: start > end, swapping them.")
         start_idx, end_idx = end_idx, start_idx
@@ -276,7 +307,7 @@ class ProgressHook:
 
         elif status == "error":
             self._clear_line()
-            print(f"  ❌ Error: {d.get('error', 'Unknown error')}")
+            print(f"  ❌ Error: {d.get('error', 'Unknown error')}", file=sys.stderr)
 
 
 class PostprocessorHook:
@@ -511,7 +542,7 @@ def main():
     if not args.url:
         args.url = input("Enter YouTube video or playlist URL: ").strip()
         if not args.url:
-            print("Error: No URL provided.")
+            print("Error: No URL provided.", file=sys.stderr)
             sys.exit(1)
 
     if args.list_formats:
@@ -586,11 +617,27 @@ def main():
 
     try:
         with YoutubeDL(ydl_opts) as ydl:
-            ydl.download([args.url])
+            ret = ydl.download([args.url])
+        if ret:
+            print(f"\n❌ Download finished with errors (exit code {ret}).", file=sys.stderr)
+            sys.exit(ret)
         print("\n✅ All downloads completed successfully!")
+    except KeyboardInterrupt:
+        print("\n⏹️  Download interrupted by user.", file=sys.stderr)
+        sys.exit(130)
     except Exception as e:
-        print(f"\n❌ Download failed: {e}")
+        print(f"\n❌ Download failed: {e}", file=sys.stderr)
+        if args.verbose:
+            traceback.print_exc()
         sys.exit(1)
 
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n⏹️  Interrupted by user.", file=sys.stderr)
+        sys.exit(130)
+    except EOFError:
+        print("\n❌ No input received (stdin closed). Aborting.", file=sys.stderr)
+        sys.exit(1)
